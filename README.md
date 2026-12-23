@@ -30,9 +30,20 @@ HTML, CSS, JavaScript, Firebase Authentication, Cloud Firestore, Leaflet, OpenSt
 
 ## Cómo ejecutarlo
 
-1. Clona el repositorio.
-2. Abre `index.html` en el navegador (requiere internet).
-3. Inicia sesión con una cuenta registrada en el proyecto de Firebase.
+Necesitas [Node.js](https://nodejs.org) y conexión a internet.
+
+1. Clona el repositorio y abre una terminal en su carpeta.
+2. Inicia un servidor local:
+
+   ```bash
+   npx http-server -p 8000 -a localhost -c-1
+   ```
+
+   En PowerShell, si `npx` está bloqueado, usa `npx.cmd`.
+3. Abre `http://localhost:8000` en el navegador.
+4. Inicia sesión con una cuenta registrada en el proyecto de Firebase.
+
+No abras `index.html` con doble clic, porque OpenStreetMap puede bloquear el mapa.
 
 Para usar tu propio Firebase:
 
