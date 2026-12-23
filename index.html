@@ -1,0 +1,1180 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Plataforma Logística Zona de Repartidores - Av. Acueducto</title>
+
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+
+    <!-- Ruteo por calles con OSRM, sin API key de Google Maps. -->
+    <link rel="stylesheet" href="https://unpkg.com/leaflet-routing-machine@3.2.12/dist/leaflet-routing-machine.css" />
+    <script src="https://unpkg.com/leaflet-routing-machine@3.2.12/dist/leaflet-routing-machine.js"></script>
+
+    <!-- SDK compat para usar Firebase sin build tools. -->
+    <script src="https://www.gstatic.com/firebasejs/10.13.0/firebase-app-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/10.13.0/firebase-firestore-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/10.13.0/firebase-auth-compat.js"></script>
+
+    <style>
+        :root {
+            --color-didi: #ff8c00;
+            --color-store: #e63946;
+            --color-driver: #2a9d8f;
+            --color-admin: #1e293b;
+            --bg-light: #f8fafc;
+            --border-sky: #0284c7;
+        }
+
+        * { margin: 0; padding: 0; box-sizing: border-box; font-family: 'Segoe UI', system-ui, sans-serif; }
+        body { background: #f1f5f9; color: #1e293b; padding: 10px; }
+
+        .view-panel { display: none; }
+        .view-panel.active { display: block; animation: fadeIn 0.3s ease; }
+        @keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
+
+        .card { background: white; padding: 20px; border-radius: 12px; box-shadow: 0 4px 10px rgba(0,0,0,0.04); margin-bottom: 15px; border: 1px solid #e2e8f0; }
+        h2 { margin-bottom: 15px; font-size: 1.25rem; border-bottom: 2px solid #f1f5f9; padding-bottom: 6px; color: #0f172a; }
+        .form-group { margin-bottom: 12px; }
+        .form-group label { display: block; font-size: 0.85rem; font-weight: 600; margin-bottom: 4px; color: #475569; }
+        input, select { width: 100%; padding: 10px; border: 2px solid #e2e8f0; border-radius: 8px; outline: none; font-size: 0.95rem; background: #ffffff; }
+        input:focus { border-color: var(--color-didi); }
+
+        .navbar { display: flex; justify-content: space-between; align-items: center; padding: 15px 20px; border-radius: 10px; color: white; margin-bottom: 15px; }
+        .btn-logout { background: rgba(255,255,255,0.25); border: none; color: white; padding: 6px 12px; border-radius: 6px; font-weight: bold; cursor: pointer; }
+        .btn-action { width: 100%; padding: 11px; border: none; border-radius: 8px; font-size: 0.95rem; font-weight: bold; color: white; cursor: pointer; }
+
+        .val-box-clean { background: #ffffff; padding: 15px; border-radius: 8px; border: 2px dashed #cbd5e1; margin-bottom: 15px; }
+        .val-box-clean label { color: #475569; font-size: 0.85rem; font-weight: 600; }
+        .val-row { display: flex; gap: 8px; margin-top: 5px; }
+        .btn-val-clean { background: transparent; color: var(--border-sky); border: 2px solid var(--border-sky); padding: 0 16px; border-radius: 20px; font-weight: bold; cursor: pointer; transition: all 0.2s; }
+        .btn-val-clean:hover { background: var(--border-sky); color: white; }
+        .val-status { font-size: 0.85rem; font-weight: bold; margin-top: 6px; display: none; }
+
+        .grid { display: grid; grid-template-columns: 1fr 1.4fr; gap: 15px; }
+        @media (max-width: 850px) { .grid { grid-template-columns: 1fr; } }
+
+        #live-map { height: 440px; border-radius: 12px; border: 2px solid #e2e8f0; z-index: 1; }
+        /* Ocultamos las instrucciones de Leaflet Routing Machine; usamos nuestra propia lista de pasos. */
+        .leaflet-routing-container { display: none !important; }
+
+        table { width: 100%; border-collapse: collapse; font-size: 0.85rem; }
+        th, td { padding: 10px; border-bottom: 1px solid #e2e8f0; text-align: left; }
+        th { background: #f8fafc; color: #64748b; font-weight: 600; }
+        .badge { padding: 3px 6px; border-radius: 4px; color: white; font-weight: bold; font-size: 0.75rem; }
+        .bg-wait { background: #f59e0b; }
+        .bg-go { background: #3b82f6; }
+        .bg-ok { background: #10b981; }
+        .btn-delete { background: #ef4444; border: none; color: white; padding: 4px 8px; border-radius: 4px; cursor: pointer; }
+        .login-error { color: #ef4444; font-size: 0.85rem; margin-top: 10px; display: none; text-align: center; }
+    </style>
+</head>
+<body>
+
+<div id="panel-login" class="view-panel active">
+    <div class="card" style="max-width: 420px; margin: 70px auto; padding: 30px;">
+        <h1 style="color: var(--color-didi); text-align: center; margin-bottom: 5px; font-weight: 800;">ZONA DE REPARTIDORES</h1>
+        <p style="text-align: center; color: #64748b; font-size: 0.85rem; margin-bottom: 20px;">Portal de Acceso Protegido - Área Escobedo</p>
+
+        <div class="form-group">
+            <label>Correo Electrónico</label>
+            <input type="email" id="login-email" placeholder="tu-correo@ejemplo.com" required>
+        </div>
+        <div class="form-group">
+            <label>Contraseña</label>
+            <input type="password" id="login-pass" placeholder="••••••••" required>
+        </div>
+        <button id="btn-login" class="btn-action" style="background: var(--color-didi);">Iniciar Sesión Seguro</button>
+        <div id="login-error" class="login-error"></div>
+    </div>
+</div>
+
+<div id="panel-store" class="view-panel">
+    <div class="navbar" style="background: var(--color-store);">
+        <div>
+            <h1 id="lbl-store-title">Taquería de la Red</h1>
+            <p id="lbl-store-sub" style="font-size: 0.85rem; opacity: 0.9;"></p>
+        </div>
+        <button class="btn-logout">Cerrar Sesión</button>
+    </div>
+    <div class="grid">
+        <div class="card">
+            <h2>Crear Nueva Orden de Despacho</h2>
+            <form id="form-store">
+                <div class="form-group">
+                    <label>Nombre Completo del Comprador</label>
+                    <input type="text" id="order-customer" placeholder="Ej. Cliente C2 o C3" required>
+                </div>
+
+                <div class="val-box-clean">
+                    <label>Dirección de Destino de Alimentos</label>
+                    <div class="val-row">
+                        <input type="text" id="order-address" placeholder="Ej. Av. Acueducto, Hacienda del Topo" required>
+                        <button type="button" id="btn-validate-address" class="btn-val-clean">Validar</button>
+                    </div>
+                    <div id="val-status-store" class="val-status"></div>
+                </div>
+
+                <div class="form-group">
+                    <label>Unidades de Carga Ocupadas</label>
+                    <select id="order-volume">
+                        <option value="1">1 Bolsa (Chico)</option>
+                        <option value="2">2 Bolsas (Mediano)</option>
+                        <option value="3">3 Bolsas (Grande)</option>
+                    </select>
+                </div>
+                <button type="submit" id="btn-submit-order" class="btn-action" style="background: var(--color-store);" disabled>Publicar en Red Compartida</button>
+            </form>
+        </div>
+        <div class="card">
+            <h2>Órdenes despachadas por tu Sucursal</h2>
+            <table>
+                <thead><tr><th>ID</th><th>Comprador</th><th>Dirección Validada</th><th>Carga</th><th>Distancia</th><th>Repartidor</th><th>Estatus</th><th>Acción</th></tr></thead>
+                <tbody id="table-store-orders"></tbody>
+            </table>
+        </div>
+    </div>
+</div>
+
+<div id="panel-driver" class="view-panel">
+    <div class="navbar" style="background: var(--color-driver);">
+        <div>
+            <h1 id="lbl-driver-title">Repartidor Conectado</h1>
+            <p style="font-size: 0.85rem; opacity: 0.9;">Mochila Térmica: <span id="lbl-driver-capacity">0/4</span> u</p>
+        </div>
+        <button class="btn-logout">Cerrar Sesión</button>
+    </div>
+    <div class="grid">
+        <div class="card">
+            <h2>Optimización de Rutas (PDP Heurístico)</h2>
+            <button id="btn-calc-route" class="btn-action" style="background: var(--color-didi); margin-bottom: 15px;">Calcular Ruta Optima</button>
+
+            <div id="driver-empty" style="color: #64748b; font-size: 0.9rem;">Esperando asignación de ruta por el algoritmo...</div>
+            <div id="driver-active" style="display: none;">
+                <p style="font-size: 0.85rem; font-weight: bold; margin-bottom: 5px; color:#475569;">SECUENCIA DE PASOS COMPUTADA CORRECTA (RECOLECCIÓN ANTES):</p>
+                <ol id="driver-itinerary-list" style="margin-left: 20px; font-size: 0.9rem; margin-bottom: 15px; color: #0f172a;"></ol>
+                <button id="btn-complete-deliveries" class="btn-action" style="background: #10b981;">Marcar Itinerario como Entregado</button>
+            </div>
+
+            <h3 style="margin-top: 20px; font-size: 0.95rem; margin-bottom: 8px; color: #475569;">Tus Pedidos Asignados por Cercanía Heurística</h3>
+            <table>
+                <thead><tr><th>Origen</th><th>Cliente</th><th>Carga</th><th>Distancia</th><th>Estado</th></tr></thead>
+                <tbody id="table-driver-assigned-pool"></tbody>
+            </table>
+        </div>
+        <div class="card">
+            <h2>Ubicación Satelital Filtro Activo (API OpenStreetMap)</h2>
+            <div id="live-map"></div>
+        </div>
+    </div>
+</div>
+
+<div id="panel-admin" class="view-panel">
+    <div class="navbar" style="background: var(--color-admin);">
+        <h1>Módulo de Administración (Alta / Baja de Personal)</h1>
+        <button class="btn-logout">Cerrar Sesión</button>
+    </div>
+
+    <div class="card">
+        <h2>Dar de Alta Nueva Entidad en el Sistema</h2>
+        <div style="display: flex; gap: 10px; flex-wrap: wrap; align-items: flex-end;">
+            <div class="form-group" style="flex: 1; min-width: 150px;">
+                <label>Tipo de Cuenta</label>
+                <select id="adm-new-role">
+                    <option value="tienda">Nueva Taquería / Comercio</option>
+                    <option value="repartidor">Nuevo Repartidor en Moto</option>
+                </select>
+            </div>
+            <div class="form-group" style="flex: 1; min-width: 150px;">
+                <label>Identificador (ID)</label>
+                <input type="text" id="adm-new-id" placeholder="Ej. T8 o R3">
+            </div>
+            <div class="form-group" style="flex: 1; min-width: 150px;">
+                <label>Nombre Comercial / Chofer</label>
+                <input type="text" id="adm-new-name" placeholder="Ej. Tacos del Norte">
+            </div>
+            <div class="form-group" style="flex: 1; min-width: 150px;">
+                <label>Ubicación / Colonia Base</label>
+                <input type="text" id="adm-new-address" placeholder="Ej. Hacienda del Topo">
+            </div>
+        </div>
+        <div style="display: flex; gap: 10px; flex-wrap: wrap; align-items: flex-end; margin-top: 10px;">
+            <div class="form-group" style="flex: 1; min-width: 200px;">
+                <label>Correo de acceso para esta entidad</label>
+                <input type="email" id="adm-new-email" placeholder="ej. taqueriaT8@correo.com">
+            </div>
+            <div class="form-group" style="flex: 1; min-width: 200px;">
+                <label>Contraseña temporal (mín. 6 caracteres)</label>
+                <input type="text" id="adm-new-pass" placeholder="Contraseña temporal">
+            </div>
+            <div class="form-group" style="height: 42px;">
+                <button id="btn-create-entity" class="btn-action" style="background: #10b981; padding: 10px 20px;">Registrar Alta</button>
+            </div>
+        </div>
+    </div>
+
+    <div class="grid" style="grid-template-columns: 1fr 1fr;">
+        <div class="card">
+            <h2>Taquerías Operativas Autorizadas</h2>
+            <table>
+                <thead><tr><th>ID</th><th>Nombre de Taquería</th><th>Ubicación Asignada</th><th>Baja</th></tr></thead>
+                <tbody id="table-admin-stores"></tbody>
+            </table>
+        </div>
+        <div class="card">
+            <h2>Repartidores Activos Autorizados</h2>
+            <table>
+                <thead><tr><th>ID</th><th>Nombre</th><th>Estado Mochila</th><th>Baja</th></tr></thead>
+                <tbody id="table-admin-drivers"></tbody>
+            </table>
+        </div>
+    </div>
+</div>
+
+<script>
+    // ---------- Configuración ----------
+    const firebaseConfig = {
+        apiKey: "AIzaSyAonuC6YeXwvD9ripjHAe8LPOotCyhxP8w",
+        authDomain: "rutas-angel.firebaseapp.com",
+        projectId: "rutas-angel",
+        storageBucket: "rutas-angel.firebasestorage.app",
+        messagingSenderId: "954421940865",
+        appId: "1:954421940865:web:43ff9bb9a3cba8470c7380"
+    };
+    firebase.initializeApp(firebaseConfig);
+    const db = firebase.firestore();
+    const auth = firebase.auth();
+
+    // App secundaria para crear cuentas sin cerrar la sesión del admin.
+    const secondaryApp = firebase.initializeApp(firebaseConfig, "Secondary");
+    const secondaryAuth = secondaryApp.auth();
+
+    const LAT_BASE = 25.7795;
+    const LNG_BASE = -100.3297;
+
+    let tiendas = {};
+    let repartidores = {};
+    let pedidos = [];
+    let correosPorRefId = {};
+    let refIdConectado = null; // null para admin; T1, R1... para tienda o repartidor
+    let rolConectado = null;
+    let direccionValidada = false;
+    let mapa = null;
+    let grupoMarcadores = null;
+    let controlRuta = null;
+    let marcadorRepartidor = null;
+    let posicionMarcador = null; // posición dibujada del marcador animado
+    let cuadroAnimacion = null;
+
+    // ---------- Sesión ----------
+    auth.onAuthStateChanged(async (user) => {
+        document.querySelectorAll('.view-panel').forEach((panel) => panel.classList.remove('active'));
+
+        if (!user) {
+            document.getElementById('panel-login').classList.add('active');
+            refIdConectado = null;
+            rolConectado = null;
+            mapa = null;
+            controlRuta = null;
+            if (cuadroAnimacion) cancelAnimationFrame(cuadroAnimacion);
+            cuadroAnimacion = null;
+            marcadorRepartidor = null;
+            posicionMarcador = null;
+            return;
+        }
+
+        const perfilSnap = await db.collection('usuarios').doc(user.uid).get();
+        if (!perfilSnap.exists) {
+            mostrarErrorLogin("Esta cuenta no tiene un perfil asignado. Contacta al administrador.");
+            await auth.signOut();
+            return;
+        }
+
+        const perfil = perfilSnap.data();
+        rolConectado = perfil.rol;
+        refIdConectado = perfil.refId || null;
+
+        if (rolConectado === 'tienda') {
+            document.getElementById('panel-store').classList.add('active');
+            document.getElementById('lbl-store-title').textContent = tiendas[refIdConectado]?.nombre || refIdConectado;
+            document.getElementById('lbl-store-sub').textContent = `ID de Sucursal: ${refIdConectado} - Zona Base: ${tiendas[refIdConectado]?.colonia || 'No configurada'}`;
+        } else if (rolConectado === 'repartidor') {
+            document.getElementById('panel-driver').classList.add('active');
+            document.getElementById('lbl-driver-title').textContent = `Unidad GPS: ${repartidores[refIdConectado]?.nombre || refIdConectado}`;
+            setTimeout(inicializarMapa, 200);
+        } else if (rolConectado === 'admin') {
+            document.getElementById('panel-admin').classList.add('active');
+        } else {
+            mostrarErrorLogin("Rol desconocido en el perfil de esta cuenta.");
+            await auth.signOut();
+            return;
+        }
+
+        actualizarTablas();
+    });
+
+    function mostrarErrorLogin(mensaje) {
+        const error = document.getElementById('login-error');
+        error.textContent = mensaje;
+        error.style.display = 'block';
+    }
+
+    async function procesarLogin() {
+        const email = document.getElementById('login-email').value.trim();
+        const password = document.getElementById('login-pass').value;
+        document.getElementById('login-error').style.display = 'none';
+
+        if (!email || !password) return mostrarErrorLogin("Ingresa tu correo y contraseña.");
+
+        try {
+            await auth.signInWithEmailAndPassword(email, password);
+        } catch (e) {
+            mostrarErrorLogin("Correo o contraseña incorrectos.");
+        }
+    }
+
+    function logout() {
+        auth.signOut();
+    }
+
+    function registrarEventos() {
+        document.getElementById('btn-login').addEventListener('click', procesarLogin);
+        document.querySelectorAll('.btn-logout').forEach((boton) => boton.addEventListener('click', logout));
+        document.getElementById('form-store').addEventListener('submit', crearPedido);
+        document.getElementById('btn-validate-address').addEventListener('click', validarUbicacionSemantica);
+        document.getElementById('btn-calc-route').addEventListener('click', calcularRutaOptima);
+        document.getElementById('btn-complete-deliveries').addEventListener('click', completarEntregas);
+        document.getElementById('btn-create-entity').addEventListener('click', crearEntidadPorAdmin);
+    }
+
+    // ---------- Listeners ----------
+    db.collection('usuarios').onSnapshot((snap) => {
+        correosPorRefId = {};
+        snap.forEach((doc) => {
+            const datos = doc.data();
+            if (datos.refId) correosPorRefId[datos.refId] = datos.email;
+        });
+        actualizarTablas();
+    }, () => { /* Los no-admin no pueden leer usuarios; las reglas lo bloquean. */ });
+
+    db.collection('tiendas').onSnapshot((snap) => {
+        tiendas = {};
+        snap.forEach((doc) => { tiendas[doc.id] = doc.data(); });
+        actualizarTablas();
+    });
+
+    db.collection('repartidores').onSnapshot((snap) => {
+        repartidores = {};
+        snap.forEach((doc) => { repartidores[doc.id] = doc.data(); });
+        actualizarTablas();
+        if (rolConectado === 'repartidor' && mapa) dibujarMarcadores();
+    });
+
+    db.collection('pedidos').onSnapshot((snap) => {
+        pedidos = [];
+        snap.forEach((doc) => pedidos.push({ ...doc.data(), id: doc.id }));
+        actualizarTablas();
+        if (rolConectado === 'repartidor' && mapa) dibujarMarcadores();
+        if (rolConectado === 'repartidor' && document.getElementById('driver-active').style.display === 'block') {
+            calcularRutaOptima();
+        }
+    });
+
+    function actualizarTablas() {
+        if (rolConectado === 'tienda') renderizarPedidosTienda();
+        else if (rolConectado === 'repartidor') renderizarPanelRepartidor();
+        else if (rolConectado === 'admin') renderizarTablasAdmin();
+    }
+
+    // ---------- Mapa ----------
+    function animarMarcadorRepartidor(latDestino, lngDestino, duracionMs = 1200) {
+        if (cuadroAnimacion) cancelAnimationFrame(cuadroAnimacion);
+
+        const latInicio = posicionMarcador.lat;
+        const lngInicio = posicionMarcador.lng;
+        const inicioTiempo = performance.now();
+
+        function paso(ahora) {
+            const avance = Math.min(1, (ahora - inicioTiempo) / duracionMs);
+            const suavizado = 1 - Math.pow(1 - avance, 3);
+            const latActual = latInicio + (latDestino - latInicio) * suavizado;
+            const lngActual = lngInicio + (lngDestino - lngInicio) * suavizado;
+
+            marcadorRepartidor.setLatLng([latActual, lngActual]);
+            posicionMarcador = { lat: latActual, lng: lngActual };
+
+            if (avance < 1) {
+                cuadroAnimacion = requestAnimationFrame(paso);
+            } else {
+                cuadroAnimacion = null;
+            }
+        }
+
+        cuadroAnimacion = requestAnimationFrame(paso);
+    }
+
+    function crearContenidoPopup(titulo, detalle) {
+        const contenedor = document.createElement('div');
+        const negrita = document.createElement('b');
+        negrita.textContent = titulo;
+        contenedor.append(negrita);
+        if (detalle !== undefined) {
+            contenedor.append(document.createElement('br'), document.createTextNode(detalle));
+        }
+        return contenedor;
+    }
+
+    function inicializarMapa() {
+        if (mapa) return;
+
+        mapa = L.map('live-map').setView([LAT_BASE, LNG_BASE], 14);
+        L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+            attribution: '© OpenStreetMap'
+        }).addTo(mapa);
+
+        grupoMarcadores = L.layerGroup().addTo(mapa);
+        dibujarMarcadores();
+    }
+
+    function dibujarRutaPegadaACalles(puntoInicio, rutaSecuenciada) {
+        if (!mapa) return;
+
+        const waypoints = [
+            L.latLng(puntoInicio.lat, puntoInicio.lng),
+            ...rutaSecuenciada.map((punto) => L.latLng(punto.lat, punto.lng))
+        ];
+
+        if (controlRuta) {
+            controlRuta.setWaypoints(waypoints);
+            return;
+        }
+
+        controlRuta = L.Routing.control({
+            waypoints,
+            router: L.Routing.osrmv1({
+                serviceUrl: 'https://router.project-osrm.org/route/v1'
+            }),
+            routeWhileDragging: false,
+            draggableWaypoints: false,
+            addWaypoints: false,
+            fitSelectedRoutes: false,
+            show: false,
+            lineOptions: {
+                styles: [{ color: '#0284c7', weight: 5, opacity: 0.8 }]
+            },
+            createMarker: () => null
+        }).addTo(mapa);
+    }
+
+    function dibujarMarcadores() {
+        if (!grupoMarcadores) return;
+        grupoMarcadores.clearLayers();
+
+        const iconStore = L.divIcon({ html: '<div style="background:#e63946;color:white;padding:3px 7px;border-radius:10px;font-size:10px;font-weight:bold;white-space:nowrap;box-shadow:0 2px 5px rgba(0,0,0,0.2);">Recoger Taqueria</div>', className: '' });
+        const iconCustomer = L.divIcon({ html: '<div style="background:#805ad5;color:white;padding:3px 7px;border-radius:10px;font-size:10px;font-weight:bold;white-space:nowrap;box-shadow:0 2px 5px rgba(0,0,0,0.2);">Cliente Destino</div>', className: '' });
+        const iconDriver = L.divIcon({ html: '<div style="background:#2a9d8f;color:white;padding:5px 9px;border-radius:10px;font-size:11px;font-weight:bold;border:2px solid white;white-space:nowrap;box-shadow:0 2px 7px rgba(0,0,0,0.3);">TU MOTO (GPS)</div>', className: '' });
+
+        const rep = repartidores[refIdConectado];
+        if (!rep) return;
+
+        const pedidosActivosRepartidor = pedidos.filter((p) => rep.pedidosIds.includes(p.id) && p.estado === 'En Ruta');
+        const tiendasDibujadas = new Set();
+
+        pedidosActivosRepartidor.forEach((p) => {
+            if (!tiendasDibujadas.has(p.tienda) && tiendas[p.tienda]) {
+                const datosTienda = tiendas[p.tienda];
+                L.marker([datosTienda.lat, datosTienda.lng], { icon: iconStore }).addTo(grupoMarcadores)
+                    .bindPopup(crearContenidoPopup(`Recolección: ${datosTienda.id} - ${datosTienda.nombre}`, datosTienda.colonia));
+                tiendasDibujadas.add(p.tienda);
+            }
+
+            L.marker([p.lat, p.lng], { icon: iconCustomer }).addTo(grupoMarcadores)
+                .bindPopup(crearContenidoPopup(`Entrega: ${p.cliente}`, `Pedido originado en ${p.tienda}`));
+        });
+
+        // Vive fuera de grupoMarcadores para animar su desplazamiento sin recrearlo.
+        if (!marcadorRepartidor) {
+            marcadorRepartidor = L.marker([rep.lat, rep.lng], { icon: iconDriver })
+                .addTo(mapa)
+                .bindPopup(crearContenidoPopup(rep.nombre))
+                .openPopup();
+            posicionMarcador = { lat: rep.lat, lng: rep.lng };
+        } else {
+            marcadorRepartidor.setPopupContent(crearContenidoPopup(rep.nombre));
+            const yaEnDestino = Math.abs(posicionMarcador.lat - rep.lat) < 1e-9 &&
+                                 Math.abs(posicionMarcador.lng - rep.lng) < 1e-9;
+            if (!yaEnDestino) animarMarcadorRepartidor(rep.lat, rep.lng);
+        }
+    }
+
+    // ---------- Admin ----------
+    async function crearEntidadPorAdmin() {
+        const rol = document.getElementById('adm-new-role').value;
+        const id = document.getElementById('adm-new-id').value.trim();
+        const nombre = document.getElementById('adm-new-name').value.trim();
+        const direccion = document.getElementById('adm-new-address').value.trim();
+        const email = document.getElementById('adm-new-email').value.trim();
+        const password = document.getElementById('adm-new-pass').value;
+
+        if (!id || !nombre) return alert("Introduce el ID y nombre descriptivo.");
+        if (!email || !password || password.length < 6) return alert("Introduce un correo válido y una contraseña de al menos 6 caracteres.");
+
+        try {
+            const credencial = await secondaryAuth.createUserWithEmailAndPassword(email, password);
+            const uid = credencial.user.uid;
+            await secondaryAuth.signOut();
+
+            await db.collection('usuarios').doc(uid).set({ rol, refId: id, email });
+
+            if (rol === 'tienda') {
+                const nuevaTienda = {
+                    id,
+                    nombre,
+                    colonia: direccion || "Av. Acueducto",
+                    lat: LAT_BASE + (Math.random() * 0.01 - 0.005),
+                    lng: LNG_BASE + (Math.random() * 0.01 - 0.005)
+                };
+                await db.collection('tiendas').doc(id).set(nuevaTienda);
+            } else {
+                const nuevoRepartidor = {
+                    id,
+                    nombre,
+                    lat: LAT_BASE + (Math.random() * 0.01 - 0.005),
+                    lng: LNG_BASE + (Math.random() * 0.01 - 0.005),
+                    pedidosIds: [],
+                    carga: 0
+                };
+                await db.collection('repartidores').doc(id).set(nuevoRepartidor);
+            }
+
+            ['adm-new-id', 'adm-new-name', 'adm-new-address', 'adm-new-email', 'adm-new-pass'].forEach((campo) => {
+                document.getElementById(campo).value = "";
+            });
+            alert(`Entidad y cuenta de acceso creadas. Comparte con ellos:\nCorreo: ${email}\nContraseña temporal: ${password}`);
+        } catch (e) {
+            alert("Error al crear la cuenta: " + e.message);
+        }
+    }
+
+    async function darDeBajaTienda(id) {
+        await db.collection('tiendas').doc(id).delete();
+    }
+
+    async function darDeBajaRepartidor(id) {
+        await db.collection('repartidores').doc(id).delete();
+    }
+
+    function mostrarCorreoEntidad(refId, nombre) {
+        const correo = correosPorRefId[refId];
+        if (correo) {
+            alert(`${nombre} (${refId})\nCorreo de acceso: ${correo}`);
+        } else {
+            alert(`${nombre} (${refId})\nNo se encontró un correo asociado (puede que esta entidad se haya creado antes de activar el sistema de cuentas).`);
+        }
+    }
+
+    function renderizarTablasAdmin() {
+        const cuerpoTiendas = document.getElementById('table-admin-stores');
+        const cuerpoRepartidores = document.getElementById('table-admin-drivers');
+        cuerpoTiendas.replaceChildren();
+        cuerpoRepartidores.replaceChildren();
+
+        for (const clave in tiendas) {
+            const tienda = tiendas[clave];
+            const fila = document.createElement('tr');
+            fila.style.cursor = 'pointer';
+            fila.title = 'Clic para ver el correo';
+            fila.addEventListener('click', () => mostrarCorreoEntidad(clave, tienda.nombre || ''));
+
+            const celdaId = document.createElement('td');
+            const codigo = document.createElement('code');
+            codigo.textContent = tienda.id;
+            celdaId.append(codigo);
+
+            const celdaNombre = document.createElement('td');
+            const nombre = document.createElement('b');
+            nombre.textContent = tienda.nombre;
+            celdaNombre.append(nombre);
+
+            const celdaUbicacion = document.createElement('td');
+            celdaUbicacion.textContent = tienda.colonia;
+
+            const celdaBaja = document.createElement('td');
+            const botonBaja = document.createElement('button');
+            botonBaja.className = 'btn-delete';
+            botonBaja.textContent = 'Baja';
+            botonBaja.addEventListener('click', (evento) => {
+                evento.stopPropagation();
+                darDeBajaTienda(clave);
+            });
+            celdaBaja.append(botonBaja);
+
+            fila.append(celdaId, celdaNombre, celdaUbicacion, celdaBaja);
+            cuerpoTiendas.append(fila);
+        }
+
+        for (const clave in repartidores) {
+            const repartidor = repartidores[clave];
+            const fila = document.createElement('tr');
+            fila.style.cursor = 'pointer';
+            fila.title = 'Clic para ver el correo';
+            fila.addEventListener('click', () => mostrarCorreoEntidad(clave, repartidor.nombre || ''));
+
+            const celdaId = document.createElement('td');
+            const codigo = document.createElement('code');
+            codigo.textContent = repartidor.id;
+            celdaId.append(codigo);
+
+            const celdaNombre = document.createElement('td');
+            const nombre = document.createElement('b');
+            nombre.textContent = repartidor.nombre;
+            celdaNombre.append(nombre);
+
+            const celdaCarga = document.createElement('td');
+            celdaCarga.textContent = `Mochila: ${repartidor.carga}/4 u`;
+
+            const celdaBaja = document.createElement('td');
+            const botonBaja = document.createElement('button');
+            botonBaja.className = 'btn-delete';
+            botonBaja.textContent = 'Baja';
+            botonBaja.addEventListener('click', (evento) => {
+                evento.stopPropagation();
+                darDeBajaRepartidor(clave);
+            });
+            celdaBaja.append(botonBaja);
+
+            fila.append(celdaId, celdaNombre, celdaCarga, celdaBaja);
+            cuerpoRepartidores.append(fila);
+        }
+    }
+
+    // ---------- Tienda ----------
+    function validarUbicacionSemantica() {
+        const consulta = document.getElementById('order-address').value.trim().toLowerCase();
+        const salida = document.getElementById('val-status-store');
+        salida.style.display = 'block';
+
+        const perimetroAcueducto = ['acueducto', 'topo', 'anahuac', 'balcones', 'girasoles', 'praderas', 'lomas', 'escobedo', 'caballero', 'provileon'];
+        const validada = perimetroAcueducto.some((item) => consulta.includes(item));
+
+        if (validada && consulta.length > 3) {
+            direccionValidada = true;
+            salida.textContent = "Cobertura validada correctamente sobre el eje de la Av. Acueducto.";
+            salida.style.color = "#10b981";
+            document.getElementById('btn-submit-order').disabled = false;
+        } else {
+            direccionValidada = false;
+            salida.textContent = "Dirección inválida o fuera del mapa operativo de despacho.";
+            salida.style.color = "#ef4444";
+            document.getElementById('btn-submit-order').disabled = true;
+        }
+    }
+
+    async function eliminarPedidoTienda(id, estado) {
+        // Un pedido En Ruta está comprometido con la carga de un repartidor.
+        if (estado === 'En Ruta') {
+            alert("Este pedido está En Ruta con un repartidor y no se puede eliminar directamente: primero debe completarse o liberarse desde el repartidor asignado.");
+            return;
+        }
+        if (!confirm("¿Eliminar este pedido de tu historial? Esta acción no se puede deshacer.")) return;
+        try {
+            await db.collection('pedidos').doc(id).delete();
+        } catch (e) {
+            alert("Error al eliminar el pedido: " + e.message);
+        }
+    }
+
+    function renderizarPedidosTienda() {
+        const cuerpo = document.getElementById('table-store-orders');
+        cuerpo.replaceChildren();
+
+        const crearCelda = (texto) => {
+            const celda = document.createElement('td');
+            celda.textContent = texto;
+            return celda;
+        };
+
+        pedidos
+            .filter((p) => p.tienda === refIdConectado)
+            .reverse()
+            .forEach((p) => {
+                const claseBadge = p.estado === 'En Ruta' ? 'bg-go' : (p.estado === 'Pendiente' ? 'bg-wait' : 'bg-ok');
+                const distanciaTexto = typeof p.distanciaKm === 'number' ? `${p.distanciaKm.toFixed(2)} km` : '-';
+                const repartidorTexto = p.repartidorAsignado
+                    ? `${p.repartidorAsignado} (${repartidores[p.repartidorAsignado]?.nombre || '—'})`
+                    : '-';
+
+                const fila = document.createElement('tr');
+
+                const celdaEstado = document.createElement('td');
+                const badge = document.createElement('span');
+                badge.className = `badge ${claseBadge}`;
+                badge.textContent = p.estado;
+                celdaEstado.append(badge);
+
+                const celdaAccion = document.createElement('td');
+                if (p.estado !== 'En Ruta') {
+                    const botonEliminar = document.createElement('button');
+                    botonEliminar.className = 'btn-delete';
+                    botonEliminar.textContent = 'Eliminar';
+                    botonEliminar.addEventListener('click', () => eliminarPedidoTienda(p.id, p.estado));
+                    celdaAccion.append(botonEliminar);
+                } else {
+                    const aviso = document.createElement('span');
+                    aviso.style.color = '#94a3b8';
+                    aviso.style.fontSize = '0.8rem';
+                    aviso.textContent = 'En curso';
+                    celdaAccion.append(aviso);
+                }
+
+                fila.append(
+                    crearCelda(`#${p.id}`),
+                    crearCelda(p.cliente),
+                    crearCelda(p.direccion),
+                    crearCelda(`${p.carga} u`),
+                    crearCelda(distanciaTexto),
+                    crearCelda(repartidorTexto),
+                    celdaEstado,
+                    celdaAccion
+                );
+                cuerpo.append(fila);
+            });
+    }
+
+    // ---------- Asignación ----------
+    function calcularDistanciaKm(lat1, lng1, lat2, lng2) {
+        const RADIO_TIERRA_KM = 6371;
+        const dLat = (lat2 - lat1) * Math.PI / 180;
+        const dLng = (lng2 - lng1) * Math.PI / 180;
+        const a = Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+                  Math.cos(lat1 * Math.PI / 180) * Math.cos(lat2 * Math.PI / 180) *
+                  Math.sin(dLng / 2) * Math.sin(dLng / 2);
+        const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+        return RADIO_TIERRA_KM * c;
+    }
+
+    async function crearPedido(e) {
+        e.preventDefault();
+        if (!direccionValidada) return;
+
+        const tiendaId = refIdConectado;
+        const datosTienda = tiendas[tiendaId];
+        const cargaPedido = parseInt(document.getElementById('order-volume').value);
+        const clienteNombre = document.getElementById('order-customer').value.trim();
+        const direccionTexto = document.getElementById('order-address').value.trim();
+
+        if (!datosTienda) return alert("Error de consistencia de la sucursal.");
+
+        const idsRepartidores = Object.keys(repartidores);
+        if (idsRepartidores.length === 0) {
+            alert("No hay repartidores registrados en el sistema todavía.");
+            return;
+        }
+
+        const nuevoPedidoRef = db.collection('pedidos').doc();
+        const pedidoLat = datosTienda.lat + (Math.random() * 0.008 - 0.004);
+        const pedidoLng = datosTienda.lng + (Math.random() * 0.008 - 0.004);
+
+        try {
+            // La transacción relee la carga real para no sobrepasar la mochila si coinciden dos pedidos.
+            const asignacion = await db.runTransaction(async (transaction) => {
+                const snapshots = await Promise.all(
+                    idsRepartidores.map((id) => transaction.get(db.collection('repartidores').doc(id)))
+                );
+
+                let repartidorElegidoId = null;
+                let repartidorElegido = null;
+                let menorDistancia = Infinity;
+
+                snapshots.forEach((snap) => {
+                    if (!snap.exists) return;
+                    const rep = snap.data();
+                    if (rep.carga + cargaPedido <= 4) {
+                        const distancia = Math.sqrt(Math.pow(rep.lat - datosTienda.lat, 2) + Math.pow(rep.lng - datosTienda.lng, 2));
+                        if (distancia < menorDistancia) {
+                            menorDistancia = distancia;
+                            repartidorElegidoId = snap.id;
+                            repartidorElegido = rep;
+                        }
+                    }
+                });
+
+                if (!repartidorElegidoId) {
+                    transaction.set(nuevoPedidoRef, {
+                        tienda: tiendaId,
+                        cliente: clienteNombre,
+                        direccion: direccionTexto,
+                        carga: cargaPedido,
+                        lat: pedidoLat,
+                        lng: pedidoLng,
+                        estado: 'Pendiente',
+                        repartidorAsignado: null,
+                        distanciaKm: null,
+                        recogido: false,
+                        creadoEn: firebase.firestore.FieldValue.serverTimestamp()
+                    });
+                    return { pendiente: true };
+                }
+
+                // La distancia mostrada es del repartidor al cliente, no a la tienda.
+                const distanciaKmAsignada = calcularDistanciaKm(
+                    repartidorElegido.lat, repartidorElegido.lng,
+                    pedidoLat, pedidoLng
+                );
+
+                transaction.set(nuevoPedidoRef, {
+                    tienda: tiendaId,
+                    cliente: clienteNombre,
+                    direccion: direccionTexto,
+                    carga: cargaPedido,
+                    lat: pedidoLat,
+                    lng: pedidoLng,
+                    estado: 'En Ruta',
+                    repartidorAsignado: repartidorElegidoId,
+                    distanciaKm: distanciaKmAsignada,
+                    recogido: false,
+                    creadoEn: firebase.firestore.FieldValue.serverTimestamp()
+                });
+
+                transaction.update(db.collection('repartidores').doc(repartidorElegidoId), {
+                    carga: repartidorElegido.carga + cargaPedido,
+                    pedidosIds: [...(repartidorElegido.pedidosIds || []), nuevoPedidoRef.id]
+                });
+
+                return { pendiente: false, nombre: repartidorElegido.nombre, km: distanciaKmAsignada };
+            });
+
+            if (asignacion.pendiente) {
+                alert("Todos los repartidores están saturados por ahora. El pedido quedó en espera y se asignará automáticamente en cuanto se libere un repartidor.");
+            } else {
+                alert(`Pedido asignado automáticamente por cercanía a: ${asignacion.nombre} (${asignacion.km.toFixed(2)} km de distancia)`);
+            }
+
+            document.getElementById('form-store').reset();
+            direccionValidada = false;
+            document.getElementById('btn-submit-order').disabled = true;
+            document.getElementById('val-status-store').style.display = 'none';
+        } catch (err) {
+            alert("Error al crear el pedido: " + err.message);
+        }
+    }
+
+    async function intentarAsignarPendientes() {
+        let pendientesSnap;
+        try {
+            // Ordenar en JS evita depender de un índice compuesto en Firestore.
+            pendientesSnap = await db.collection('pedidos')
+                .where('estado', '==', 'Pendiente')
+                .get();
+        } catch (e) {
+            console.error("No se pudo consultar pedidos pendientes:", e);
+            return;
+        }
+
+        const docsOrdenados = pendientesSnap.docs.slice().sort((a, b) => {
+            const ta = a.data().creadoEn?.toMillis?.() || 0;
+            const tb = b.data().creadoEn?.toMillis?.() || 0;
+            return ta - tb;
+        });
+
+        for (const docPendiente of docsOrdenados) {
+            const pedido = docPendiente.data();
+            const datosTienda = tiendas[pedido.tienda];
+            if (!datosTienda) continue;
+
+            const idsRepartidores = Object.keys(repartidores);
+
+            try {
+                await db.runTransaction(async (transaction) => {
+                    const snapshots = await Promise.all(
+                        idsRepartidores.map((id) => transaction.get(db.collection('repartidores').doc(id)))
+                    );
+
+                    let repartidorElegidoId = null;
+                    let repartidorElegido = null;
+                    let menorDistancia = Infinity;
+
+                    snapshots.forEach((snap) => {
+                        if (!snap.exists) return;
+                        const rep = snap.data();
+                        if (rep.carga + pedido.carga <= 4) {
+                            const distancia = Math.sqrt(Math.pow(rep.lat - datosTienda.lat, 2) + Math.pow(rep.lng - datosTienda.lng, 2));
+                            if (distancia < menorDistancia) {
+                                menorDistancia = distancia;
+                                repartidorElegidoId = snap.id;
+                                repartidorElegido = rep;
+                            }
+                        }
+                    });
+
+                    if (!repartidorElegidoId) throw { codigo: 'SIN_ESPACIO' };
+
+                    const km = calcularDistanciaKm(repartidorElegido.lat, repartidorElegido.lng, pedido.lat, pedido.lng);
+
+                    transaction.update(db.collection('pedidos').doc(docPendiente.id), {
+                        estado: 'En Ruta',
+                        repartidorAsignado: repartidorElegidoId,
+                        distanciaKm: km
+                    });
+                    transaction.update(db.collection('repartidores').doc(repartidorElegidoId), {
+                        carga: repartidorElegido.carga + pedido.carga,
+                        pedidosIds: [...(repartidorElegido.pedidosIds || []), docPendiente.id]
+                    });
+                });
+            } catch (e) {
+                if (e?.codigo !== 'SIN_ESPACIO') {
+                    console.error(`No se pudo reasignar el pedido ${docPendiente.id}:`, e);
+                }
+            }
+        }
+    }
+
+    // ---------- Repartidor ----------
+    function calcularRutaOptima() {
+        const rep = repartidores[refIdConectado];
+        if (!rep || rep.pedidosIds.length === 0) return alert("No tienes pedidos activos asignados.");
+
+        const pedidosActivos = pedidos.filter((p) => rep.pedidosIds.includes(p.id) && p.estado === 'En Ruta');
+
+        // Solo se exige recoger cada pedido antes de entregarlo; no hace falta recoger todo primero.
+        const disponibles = [];
+        const entregaPorPedido = {};
+
+        pedidosActivos.forEach((p) => {
+            const origen = tiendas[p.tienda] || { lat: LAT_BASE, lng: LNG_BASE };
+            const entrega = {
+                pedidoId: p.id,
+                tipo: 'Entregar a Cliente',
+                lugar: p.cliente,
+                lat: p.lat,
+                lng: p.lng
+            };
+            entregaPorPedido[p.id] = entrega;
+
+            if (p.recogido) {
+                disponibles.push(entrega);
+            } else {
+                disponibles.push({
+                    pedidoId: p.id,
+                    tipo: 'Recoger en Taquería',
+                    lugar: p.tienda,
+                    nombreT: tiendas[p.tienda]?.nombre || p.tienda,
+                    lat: origen.lat,
+                    lng: origen.lng
+                });
+            }
+        });
+
+        let xActual = rep.lat;
+        let yActual = rep.lng;
+        const rutaSecuenciada = [];
+        let kmTotalHeuristica = 0;
+
+        while (disponibles.length > 0) {
+            let indiceMin = 0;
+            let distanciaMin = Infinity;
+            for (let i = 0; i < disponibles.length; i++) {
+                const d = calcularDistanciaKm(xActual, yActual, disponibles[i].lat, disponibles[i].lng);
+                if (d < distanciaMin) {
+                    distanciaMin = d;
+                    indiceMin = i;
+                }
+            }
+            const punto = disponibles.splice(indiceMin, 1)[0];
+            punto.kmDesdeAnterior = distanciaMin;
+            kmTotalHeuristica += distanciaMin;
+            rutaSecuenciada.push(punto);
+            xActual = punto.lat;
+            yActual = punto.lng;
+
+            if (punto.tipo === 'Recoger en Taquería') {
+                disponibles.push(entregaPorPedido[punto.pedidoId]);
+            }
+        }
+
+        dibujarRutaPegadaACalles({ lat: rep.lat, lng: rep.lng }, rutaSecuenciada);
+
+        // Referencia sin optimizar: mismo orden de asignación, para comparar el ahorro.
+        let xBase = rep.lat;
+        let yBase = rep.lng;
+        let kmTotalSinHeuristica = 0;
+        pedidosActivos.forEach((p) => {
+            if (p.recogido) {
+                kmTotalSinHeuristica += calcularDistanciaKm(xBase, yBase, p.lat, p.lng);
+                xBase = p.lat;
+                yBase = p.lng;
+                return;
+            }
+            const origen = tiendas[p.tienda] || { lat: LAT_BASE, lng: LNG_BASE };
+            kmTotalSinHeuristica += calcularDistanciaKm(xBase, yBase, origen.lat, origen.lng);
+            xBase = origen.lat;
+            yBase = origen.lng;
+            kmTotalSinHeuristica += calcularDistanciaKm(xBase, yBase, p.lat, p.lng);
+            xBase = p.lat;
+            yBase = p.lng;
+        });
+
+        const contenedor = document.getElementById('driver-itinerary-list');
+        const fragmento = document.createDocumentFragment();
+
+        rutaSecuenciada.forEach((punto, indice) => {
+            const infoLugar = punto.tipo.includes('Taquería') ? `${punto.lugar} (${punto.nombreT})` : punto.lugar;
+            const tipoCorto = punto.tipo === 'Recoger en Taquería' ? 'recoleccion' : 'entrega';
+
+            const item = document.createElement('li');
+            const paso = document.createElement('b');
+            paso.textContent = `Paso ${indice + 1}:`;
+            item.append(paso, ` ${punto.tipo} `);
+
+            const lugar = document.createElement('b');
+            const lugarCursiva = document.createElement('i');
+            lugarCursiva.textContent = infoLugar;
+            lugar.append(lugarCursiva);
+            item.append(lugar, ' — ');
+
+            const distancia = document.createElement('span');
+            distancia.style.color = '#0284c7';
+            distancia.textContent = `${punto.kmDesdeAnterior.toFixed(2)} km`;
+            item.append(distancia);
+
+            // Solo la siguiente parada tiene botón para no saltarse el orden.
+            if (indice === 0) {
+                const boton = document.createElement('button');
+                boton.className = 'btn-val-clean';
+                boton.style.marginLeft = '10px';
+                boton.style.padding = '2px 10px';
+                boton.style.fontSize = '0.75rem';
+                boton.textContent = 'Marcar Llegada';
+                boton.addEventListener('click', () => marcarLlegadaEnParada(punto.pedidoId, tipoCorto, punto.lat, punto.lng));
+                item.append(boton);
+            }
+
+            fragmento.append(item);
+        });
+
+        const total = document.createElement('li');
+        total.style.listStyle = 'none';
+        total.style.marginTop = '10px';
+        total.style.fontWeight = 'bold';
+        total.style.color = '#0f172a';
+        total.textContent = `Total con heurística: ${kmTotalHeuristica.toFixed(2)} km`;
+        fragmento.append(total);
+
+        const referencia = document.createElement('li');
+        referencia.style.listStyle = 'none';
+        referencia.style.fontSize = '0.8rem';
+        referencia.style.color = '#94a3b8';
+        referencia.textContent = `Referencia sin optimizar (orden original de asignación): ${kmTotalSinHeuristica.toFixed(2)} km — ahorro de ${(kmTotalSinHeuristica - kmTotalHeuristica).toFixed(2)} km`;
+        fragmento.append(referencia);
+
+        contenedor.replaceChildren(fragmento);
+        document.getElementById('driver-empty').style.display = 'none';
+        document.getElementById('driver-active').style.display = 'block';
+    }
+
+    async function marcarLlegadaEnParada(pedidoId, tipo, lat, lng) {
+        if (tipo === 'recoleccion') {
+            await db.collection('pedidos').doc(pedidoId).update({ recogido: true });
+        } else {
+            const pedidoSnap = await db.collection('pedidos').doc(pedidoId).get();
+            const pedido = pedidoSnap.data();
+            await db.collection('pedidos').doc(pedidoId).update({ estado: 'Entregado' });
+            await db.collection('repartidores').doc(refIdConectado).update({
+                carga: firebase.firestore.FieldValue.increment(-pedido.carga),
+                pedidosIds: firebase.firestore.FieldValue.arrayRemove(pedidoId)
+            });
+            await intentarAsignarPendientes();
+        }
+
+        await db.collection('repartidores').doc(refIdConectado).update({ lat, lng });
+
+        const repartidorActual = (await db.collection('repartidores').doc(refIdConectado).get()).data();
+        const idsRestantes = repartidorActual?.pedidosIds || [];
+        if (idsRestantes.length === 0) {
+            if (controlRuta && mapa) {
+                mapa.removeControl(controlRuta);
+                controlRuta = null;
+            }
+            document.getElementById('driver-active').style.display = 'none';
+            document.getElementById('driver-empty').style.display = 'block';
+            alert("Itinerario completado: todas las paradas fueron marcadas como llegadas.");
+        } else {
+            calcularRutaOptima();
+        }
+    }
+
+    async function completarEntregas() {
+        const rep = repartidores[refIdConectado];
+        const pedidosDelRepartidor = pedidos.filter((p) => (rep.pedidosIds || []).includes(p.id));
+
+        const batch = db.batch();
+        let ultimaLat = rep.lat;
+        let ultimaLng = rep.lng;
+        pedidosDelRepartidor.forEach((p) => {
+            batch.update(db.collection('pedidos').doc(p.id), { estado: 'Entregado' });
+            ultimaLat = p.lat;
+            ultimaLng = p.lng;
+        });
+        await batch.commit();
+
+        await db.collection('repartidores').doc(refIdConectado).update({
+            lat: ultimaLat,
+            lng: ultimaLng,
+            carga: 0,
+            pedidosIds: []
+        });
+
+        document.getElementById('driver-active').style.display = 'none';
+        document.getElementById('driver-empty').style.display = 'block';
+        if (controlRuta && mapa) {
+            mapa.removeControl(controlRuta);
+            controlRuta = null;
+        }
+        await intentarAsignarPendientes();
+        alert("Estatus de entrega sincronizado con éxito.");
+    }
+
+    function renderizarPanelRepartidor() {
+        const cuerpo = document.getElementById('table-driver-assigned-pool');
+        cuerpo.replaceChildren();
+
+        pedidos
+            .filter((p) => p.repartidorAsignado === refIdConectado && p.estado === 'En Ruta')
+            .forEach((p) => {
+                const nombreTienda = tiendas[p.tienda]?.nombre || p.tienda;
+                const distanciaTexto = typeof p.distanciaKm === 'number' ? `${p.distanciaKm.toFixed(2)} km` : '-';
+
+                const fila = document.createElement('tr');
+
+                const celdaOrigen = document.createElement('td');
+                const negrita = document.createElement('b');
+                negrita.textContent = `${p.tienda} (${nombreTienda})`;
+                celdaOrigen.append(negrita);
+
+                const celdaCliente = document.createElement('td');
+                celdaCliente.textContent = p.cliente;
+
+                const celdaCarga = document.createElement('td');
+                celdaCarga.textContent = `${p.carga} u`;
+
+                const celdaDistancia = document.createElement('td');
+                celdaDistancia.textContent = distanciaTexto;
+
+                const celdaEstado = document.createElement('td');
+                const badge = document.createElement('span');
+                badge.className = 'badge bg-go';
+                badge.textContent = 'Asignado';
+                celdaEstado.append(badge);
+
+                fila.append(celdaOrigen, celdaCliente, celdaCarga, celdaDistancia, celdaEstado);
+                cuerpo.append(fila);
+            });
+
+        document.getElementById('lbl-driver-capacity').textContent = `${repartidores[refIdConectado]?.carga || 0}/4`;
+    }
+
+    registrarEventos();
+</script>
+</body>
+</html>
