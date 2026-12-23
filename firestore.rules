@@ -1,0 +1,29 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function perfil() {
+      return /databases/$(database)/documents/usuarios/$(request.auth.uid);
+    }
+    function registrado() {
+      return request.auth != null && exists(perfil());
+    }
+    function admin() {
+      return registrado() && get(perfil()).data.rol == 'admin';
+    }
+    match /usuarios/{uid} {
+      allow read: if (request.auth != null && request.auth.uid == uid) || admin();
+      allow write: if admin();
+    }
+    match /tiendas/{id} {
+      allow read: if registrado();
+      allow write: if admin();
+    }
+    match /repartidores/{id} {
+      allow read, update: if registrado();
+      allow create, delete: if admin();
+    }
+    match /pedidos/{id} {
+      allow read, write: if registrado();
+    }
+  }
+}
